@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Play, Square, RotateCcw, Video, Activity, Target, Zap, ShieldCheck } from 'lucide-react';
+import { Camera, Play, Square, RotateCcw, Video, Activity, Target, Zap, ShieldCheck, RefreshCcw } from 'lucide-react';
 import { calculateFrameScore, generateFeedback } from './utils';
 
 // Declare globals for MediaPipe Scripts included in index.html
@@ -22,65 +22,140 @@ export default function App() {
   const [averageScore, setAverageScore] = useState<number | null>(null);
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
   const [isMediaPipeReady, setIsMediaPipeReady] = useState(false);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
+  const [cameraError, setCameraError] = useState<string | null>(null);
   
   // Refs to bypass closure limits inside MediaPipe callbacks
   const isRecordingRef = useRef(false);
   const scoresRef = useRef<number[]>([]);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const cameraRef = useRef<any>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const poseRef = useRef<any>(null);
+  const requestAnimationFrameRef = useRef<number | null>(null);
 
   useEffect(() => {
     // We poll until window.Pose is available (loaded via CDN)
     const checkMediaPipe = setInterval(() => {
-      if (window.Pose && window.Camera && window.drawConnectors) {
+      if (window.Pose && window.drawConnectors) {
         setIsMediaPipeReady(true);
         clearInterval(checkMediaPipe);
         initMediaPipe();
       }
     }, 100);
 
-    return () => clearInterval(checkMediaPipe);
+    return () => {
+      clearInterval(checkMediaPipe);
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop());
+      }
+      if (requestAnimationFrameRef.current) {
+        cancelAnimationFrame(requestAnimationFrameRef.current);
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const initMediaPipe = () => {
+  const initMediaPipe = async () => {
     if (!videoRef.current || !canvasRef.current) return;
 
-    const pose = new window.Pose({
-      locateFile: (file: string) => {
-        return `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`;
-      }
-    });
-
-    pose.setOptions({
-      modelComplexity: 1,
-      smoothLandmarks: true,
-      enableSegmentation: false,
-      smoothSegmentation: false,
-      minDetectionConfidence: 0.5,
-      minTrackingConfidence: 0.5
-    });
-
-    pose.onResults(onResults);
-
-    const camera = new window.Camera(videoRef.current, {
-      onFrame: async () => {
-        if (videoRef.current) {
-          await pose.send({ image: videoRef.current });
+    if (!poseRef.current) {
+      const pose = new window.Pose({
+        locateFile: (file: string) => {
+          return `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`;
         }
-      },
-      width: 1280,
-      height: 720
-    });
-    
-    camera.start();
-    cameraRef.current = camera;
+      });
+
+      pose.setOptions({
+        modelComplexity: 1,
+        smoothLandmarks: true,
+        enableSegmentation: false,
+        smoothSegmentation: false,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5
+      });
+
+      pose.onResults(onResults);
+      poseRef.current = pose;
+    }
+
+    await startNativeCamera(facingMode);
+  };
+
+  const startNativeCamera = async (mode: 'user' | 'environment') => {
+    setCameraError(null);
+    try {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop());
+      }
+      if (requestAnimationFrameRef.current) {
+        cancelAnimationFrame(requestAnimationFrameRef.current);
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          facingMode: mode
+        }
+      });
+      
+      streamRef.current = stream;
+
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        
+        videoRef.current.onloadedmetadata = () => {
+          videoRef.current?.play();
+          
+          let isProcessing = false;
+          const processVideo = async () => {
+            if (videoRef.current && videoRef.current.readyState >= 2 && !isProcessing) {
+              isProcessing = true;
+              try {
+                if (poseRef.current) {
+                  await poseRef.current.send({ image: videoRef.current });
+                }
+              } catch (e) {
+                console.error(e);
+              }
+              isProcessing = false;
+            }
+            requestAnimationFrameRef.current = window.requestAnimationFrame(processVideo);
+          };
+          requestAnimationFrameRef.current = window.requestAnimationFrame(processVideo);
+        };
+      }
+    } catch (err: any) {
+      console.error("Camera error:", err);
+      // Auto-fallback to user camera if environment camera fails
+      if (mode === 'environment') {
+         console.warn("Environment camera failed, falling back to user camera...");
+         setFacingMode('user');
+         startNativeCamera('user');
+      } else {
+         setCameraError(err.message || "无法访问摄像头，请检查浏览器权限");
+      }
+    }
+  };
+
+  const toggleCamera = () => {
+    const newMode = facingMode === 'environment' ? 'user' : 'environment';
+    setFacingMode(newMode);
+    startNativeCamera(newMode);
   };
 
   const onResults = (results: any) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const video = videoRef.current;
+    if (!canvas || !video) return;
+    
+    // Automatically match canvas dimensions to the actual video source dimensions (allows for portrait mobile scaling)
+    if (video.videoWidth > 0 && (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight)) {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+    }
+    
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -231,7 +306,7 @@ export default function App() {
             )}
             
             {/* Central overlay when idle before AI is ready */}
-            {!isMediaPipeReady && !recordedVideoUrl && (
+            {!isMediaPipeReady && !recordedVideoUrl && !cameraError && (
               <div className="absolute inset-0 flex items-center justify-center bg-black/60 backdrop-blur-sm text-white flex-col gap-3">
                 <Camera className="w-10 h-10 animate-bounce opacity-80" />
                 <p className="font-medium">初始化摄像头及人体识别模型中...</p>
@@ -239,6 +314,30 @@ export default function App() {
               </div>
             )}
             
+            {cameraError && (
+              <div className="absolute inset-0 flex items-center justify-center bg-black/80 backdrop-blur-sm text-white flex-col gap-3 px-6 text-center z-20">
+                <div className="w-12 h-12 bg-red-500/20 rounded-full flex items-center justify-center mb-2">
+                  <Camera className="w-6 h-6 text-red-400" />
+                </div>
+                <p className="font-bold text-red-400">{cameraError}</p>
+                <p className="text-xs text-gray-400">请检查设备是否连接摄像头，并确认系统权限已开放。</p>
+                <button onClick={() => startNativeCamera(facingMode)} className="mt-4 bg-white/10 hover:bg-white/20 border border-white/20 px-6 py-2 rounded-full text-sm transition-colors">
+                  重新检测
+                </button>
+              </div>
+            )}
+            
+            {/* Camera Switch Toggle */}
+            {isMediaPipeReady && !recordedVideoUrl && !isRecording && (
+              <button 
+                onClick={toggleCamera}
+                className="absolute top-4 left-4 bg-black/40 hover:bg-black/60 backdrop-blur-md px-4 py-2 rounded-full border border-white/20 flex items-center gap-2 text-white text-sm font-medium transition-colors z-20"
+              >
+                <RefreshCcw className="w-4 h-4" />
+                <span>切至{facingMode === 'environment' ? '前置' : '后置'}镜头</span>
+              </button>
+            )}
+
             {/* Floating Live Score Widget */}
             {isRecording && (
               <div className="absolute top-4 right-4 bg-white/90 backdrop-blur-md px-5 py-3 rounded-xl shadow-lg border border-slate-100 select-none">
@@ -255,7 +354,7 @@ export default function App() {
             
             {/* Recording Indicator */}
             {isRecording && (
-              <div className="absolute top-4 left-4 bg-black/40 backdrop-blur-md border border-white/10 px-4 py-2 rounded-lg">
+              <div className="absolute top-4 left-4 bg-black/40 backdrop-blur-md border border-white/10 px-4 py-2 rounded-lg z-20">
                 <div className="text-white/60 text-[10px] uppercase tracking-wider">当前状态</div>
                 <div className="text-white font-bold flex items-center gap-2">
                   <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
