@@ -417,14 +417,14 @@ export default function App() {
                   <ShieldCheck className="w-4 h-4 text-green-500" />
                   <span>核心稳定收紧</span>
                 </div>
-                <div className="text-xs text-slate-500 leading-relaxed">核心带动旋转，而非单纯下肢甩动。上背收紧，身体保持垂直不可倒伏。头部需保持“留头甩头”的专业姿态。</div>
+                <div className="text-xs text-slate-500 leading-relaxed">核心带动旋转，而非单纯下肢甩动。上背收紧，身体保持垂直不可倒伏。手臂由直臂变屈臂并平行于地面。</div>
               </div>
               <div className="flex flex-col space-y-2 p-4 bg-slate-50 rounded-xl border border-slate-100">
                 <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
                   <Activity className="w-4 h-4 text-blue-500" />
                   <span>双腿严密闭合</span>
                 </div>
-                <div className="text-xs text-slate-500 leading-relaxed">左脚迅速收紧贴到右脚脚踝处，旋转中双腿死死并拢不可分开。落地时双脚平稳站立定型2秒。</div>
+                <div className="text-xs text-slate-500 leading-relaxed">左脚迅速提膝，左大腿与地面平行，左脚绷脚尖吸附在右腿膝盖处，落地时双脚平稳站立定型2秒。</div>
               </div>
             </div>
           </div>

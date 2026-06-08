@@ -11,19 +11,43 @@ export function calculateFrameScore(landmarks: any[]) {
   if (!landmarks || landmarks.length === 0) return 0;
   
   let frameScore = 0;
+  let excellentCriteriaMet = 0; // count how many criteria are met excellently
   
+  // Visibility Check (Check if full body is generally visible)
+  const keyJoints = [
+    landmarks[0], // nose
+    landmarks[11], landmarks[12], // shoulders
+    landmarks[23], landmarks[24], // hips
+    landmarks[25], landmarks[26], // knees
+    landmarks[27], landmarks[28], // ankles
+  ];
+  
+  const minVisibility = 0.6; // Strict visibility threshold
+  let missingKeyJoints = false;
+  for (const joint of keyJoints) {
+    if (!joint || joint.visibility < minVisibility) {
+      missingKeyJoints = true;
+      break;
+    }
+  }
+
   // 1. Right Knee straightness (0-30 points) - Critical for right foot pivot
   // Using landmarks: 24 (right hip), 26 (right knee), 28 (right ankle)
   const rightHip = landmarks[24];
   const rightKnee = landmarks[26];
   const rightAnkle = landmarks[28];
   
-  if (rightHip && rightKnee && rightAnkle) {
+  let kneeScore = 0;
+  if (rightHip && rightKnee && rightAnkle && rightKnee.visibility > minVisibility && rightAnkle.visibility > minVisibility) {
     const rightKneeAngle = calculateAngle(rightHip, rightKnee, rightAnkle);
-    if (rightKneeAngle > 165) frameScore += 30;
-    else if (rightKneeAngle > 150) frameScore += 20;
-    else if (rightKneeAngle > 130) frameScore += 10;
+    if (rightKneeAngle > 170) {
+      kneeScore = 30;
+      excellentCriteriaMet++;
+    }
+    else if (rightKneeAngle > 155) kneeScore = 20;
+    else if (rightKneeAngle > 135) kneeScore = 10;
   }
+  frameScore += kneeScore;
 
   // 2. Posture upright (0-30 points)
   // Using landmarks: 11 (left shoulder), 12 (right shoulder), 23 (left hip), 24 (right hip)
@@ -31,30 +55,64 @@ export function calculateFrameScore(landmarks: any[]) {
   const leftShoulder = landmarks[11];
   const leftHip = landmarks[23];
   
-  if (rightShoulder && leftShoulder && rightHip && leftHip) {
+  let postureScore = 0;
+  if (rightShoulder && leftShoulder && rightHip && leftHip && rightShoulder.visibility > minVisibility && rightHip.visibility > minVisibility) {
     const shoulderLevel = Math.abs(rightShoulder.y - leftShoulder.y);
     const hipLevel = Math.abs(rightHip.y - leftHip.y);
-    const postureScore = Math.max(0, 30 - ((shoulderLevel + hipLevel) * 150));
-    frameScore += postureScore;
+    postureScore = Math.max(0, 30 - ((shoulderLevel + hipLevel) * 200));
+    // Require very low inclination for excellent posture
+    if (postureScore > 24) {
+      excellentCriteriaMet++;
+    }
   }
+  frameScore += postureScore;
 
   // 3. Feet proximity (0-20 points) - Left foot should be close to right foot
   // Using landmarks: 27 (left ankle), 28 (right ankle)
   const leftAnkle = landmarks[27];
-  if (leftAnkle && rightAnkle) {
+  let feetScore = 0;
+  if (leftAnkle && rightAnkle && leftAnkle.visibility > minVisibility && rightAnkle.visibility > minVisibility) {
     const feetDist = Math.hypot(leftAnkle.x - rightAnkle.x, leftAnkle.y - rightAnkle.y);
-    const feetScore = Math.max(0, 20 - (feetDist * 80)); 
-    frameScore += feetScore;
+    feetScore = Math.max(0, 20 - (feetDist * 150)); 
+    // Require feet to be very close
+    if (feetScore > 16) {
+      excellentCriteriaMet++;
+    }
   }
+  frameScore += feetScore;
 
   // 4. Head position / visibility (0-20 points)
   // Using landmarks: 0 (nose)
   const nose = landmarks[0];
-  if (nose && nose.visibility > 0.7) {
-    frameScore += 20;
+  let headScore = 0;
+  if (nose && nose.visibility > minVisibility) {
+    headScore = 20;
+    excellentCriteriaMet++;
+  }
+  frameScore += headScore;
+
+  let finalScore = Math.round(frameScore);
+
+  // Apply caps based on strict rules:
+  if (missingKeyJoints) {
+    finalScore = Math.min(finalScore, 70); // Full body not visible
+  }
+  if (excellentCriteriaMet < 4) {
+    finalScore = Math.min(finalScore, 89); // Need all 4 for 90+
   }
 
-  return Math.min(100, Math.max(0, Math.round(frameScore)));
+  // Apply floor scores based on user feedback to prevent overly low scores:
+  finalScore = Math.max(60, finalScore); // Never below 60
+  
+  if (excellentCriteriaMet >= 1) {
+    finalScore = Math.max(70, finalScore); // At least 1 standard -> 70+
+  }
+  
+  if (excellentCriteriaMet >= 2) {
+    finalScore = Math.max(80, finalScore); // At least 2 standards -> 80+
+  }
+
+  return Math.min(100, Math.max(0, finalScore));
 }
 
 export function generateFeedback(score: number) {
