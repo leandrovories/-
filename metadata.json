@@ -1,0 +1,6 @@
+{
+  "name": "啦啦操立转评分系统",
+  "description": "基于 MediaPipe 的啦啦操右脚主力腿立转动作评分与分析系统",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
